@@ -1,6 +1,6 @@
 # Pizzería Il Nono
 
-App Android para tomar y hacer seguimiento de los pedidos de una pizzería. El cliente elige sus pizzas, la pizzería confirma el pedido, lo pasa por los estados *En preparación → Listo → En camino* y el repartidor asignado lo lleva. Es la entrega de la actividad "Implementar conceptos clave de Android y un diseño de UI con Jetpack Compose y Material Theme 3".
+App Android para tomar y hacer seguimiento de los pedidos de una pizzería. El cliente elige sus pizzas, la pizzería confirma el pedido, lo pasa por los estados *En preparación → Listo → En camino* y el repartidor asignado lo lleva. La app está protegida con una cuenta de acceso (inicio de sesión y restablecimiento de contraseña). Es la entrega de la actividad "Implementar conceptos clave de Android y un diseño de UI con Jetpack Compose y Material Theme 3", con las funcionalidades de autenticación, gestión de entidades, registro de actividades, notificaciones y acceso a datos añadidas después.
 
 ## Tecnología
 
@@ -8,17 +8,67 @@ App Android para tomar y hacer seguimiento de los pedidos de una pizzería. El c
 |---|---|
 | Lenguaje | Kotlin 2.2 |
 | UI | Jetpack Compose + Material Design 3 (tema claro propio) |
-| Arquitectura | `ViewModel` + estado de Compose; dominio sin dependencias de Android (`Pedido`, `Inventario`, `Promociones`…) |
+| Arquitectura | `ViewModel` (`PizzeriaViewModel`, `AuthViewModel`) + estado de Compose; dominio sin dependencias de Android (`Pedido`, `Inventario`, `Promociones`, `ServicioAuth`, `ReglasAlertas`…) |
 | SDK | `minSdk 26`, `targetSdk`/`compileSdk 37` |
 | Build | Gradle (AGP 9.4), JDK 17+ |
 | Pruebas | JUnit 4, Compose UI Test, Espresso-Intents |
 
 ## Qué hace la app
 
-1. **Hacer un pedido:** datos del cliente (validados), menú con control de stock, resumen con descuentos (promoción, 10 % desde la 5ª pizza) e IVA 19 %.
-2. **Pedidos del día:** estados, totales, stock, llamar al cliente, verlo en el mapa y exportar la lista.
-3. **Repartidores:** pantalla aparte con cada repartidor, sus comunas y los pedidos que lleva.
-4. **Clientes y productos:** resúmenes con indicador de progreso.
+1. **Acceso:** sin sesión iniciada no se ve ninguna otra pantalla (ver [Autenticación](#autenticación)).
+2. **Hacer un pedido:** datos del cliente (validados), menú con control de stock, resumen con descuentos (promoción, 10 % desde la 5ª pizza) e IVA 19 %.
+3. **Pedidos del día:** estados, totales, stock, llamar al cliente, verlo en el mapa y exportar la lista. Con búsqueda, filtro por estado y ordenamiento.
+4. **Repartidores:** pantalla aparte con cada repartidor, sus comunas y los pedidos que lleva.
+5. **Gestión de clientes y productos:** crear, editar y eliminar, con búsqueda, filtros y ordenamiento (ver [Gestión de entidades](#gestión-de-entidades)).
+6. **Registro de actividades:** bitácora de sesiones, cambios y pedidos.
+7. **Alertas automáticas:** stock bajo o agotado y pedidos atrasados.
+8. **Consultar mis datos:** el cliente ve sus datos y el estado de sus pedidos.
+
+## Autenticación
+
+| | |
+|---|---|
+| Primera vez | Pantalla **Crear cuenta de acceso**: usuario (mín. 3 caracteres) y contraseña (mín. 8, con letras y números). **No hay credenciales por defecto.** |
+| Código de recuperación | Al crear la cuenta se muestra una sola vez un código `XXXX-XXXX-XXXX-XXXX` (80 bits). Hay que guardarlo. |
+| Inicio de sesión | Usuario y contraseña. El mensaje de error es el mismo si falla el usuario o la clave. |
+| Restablecer contraseña | **¿Olvidaste tu contraseña?** ▸ usuario + código de recuperación + nueva contraseña. Cada código sirve una vez; al usarlo se emite uno nuevo. |
+| Bloqueo | 5 intentos fallidos (inicio de sesión o restablecimiento) bloquean el acceso 5 minutos. Se conserva al reiniciar la app. |
+| Cerrar sesión | Menú ▸ **Cerrar sesión** (también descarta el pedido a medias). |
+
+- Contraseña y código se guardan solo como hash **PBKDF2-HMAC-SHA256** con sal propia (`ServicioAuth`), en `SharedPreferences` privadas. El respaldo en la nube y la transferencia a otro equipo las excluyen (`backup_rules.xml`, `data_extraction_rules.xml`).
+- Hay **una sola cuenta por dispositivo**. La sesión vive en memoria: al cerrarse el proceso se vuelve a pedir la contraseña.
+- Si se pierden la contraseña y el código, solo se recupera borrando los datos de la app.
+
+## Gestión de entidades
+
+| Entidad | Operaciones | Búsqueda, filtro y orden |
+|---|---|---|
+| **Clientes** | Crear, editar, eliminar. Un cliente con pedidos no se puede eliminar ni cambiarle nombre o correo. | Texto; todos / con pedidos / sin pedidos; nombre, más pedidos, mayor gasto |
+| **Productos (pizzas)** | Crear, editar, eliminar. La receta se escribe como `Masa: 1, Mozzarella: 120` y se valida contra el inventario. Reabastecer ingredientes. | Texto; todas / disponibles / agotadas; nombre, precio ↑↓, más stock |
+| **Pedidos** | Avanzar de estado (no se editan ni se cancelan) | Texto o `#número`; por estado; recientes, antiguos, mayor total, cliente |
+| **Actividad** | Solo lectura | Texto; por tipo; solo mis acciones; recientes o antiguas |
+
+Las reglas de filtrado y orden son funciones puras en `Consultas.kt`.
+
+## Registro de actividades
+
+Menú ▸ **Actividad**. Cada entrada guarda fecha, tipo, usuario y descripción. Registra inicios y cierres de sesión (también los intentos fallidos), restablecimientos de contraseña, altas, cambios y bajas de clientes y productos, reabastecimientos, pedidos confirmados y cada cambio de estado, alertas y consultas de clientes. Conserva las últimas 500 entradas (`RegistroActividad`).
+
+## Alertas automáticas
+
+`ReglasAlertas` evalúa condiciones predefinidas y `MotorAlertas` avisa **una sola vez por condición** (si se resuelve y reaparece, avisa de nuevo):
+
+| Condición | Severidad |
+|---|---|
+| Ingrediente con menos del 20 % de su stock inicial | Advertencia |
+| Ingrediente agotado | Crítica |
+| Pedido que lleva más de 40 minutos sin salir a reparto | Crítica |
+
+Se revisan al iniciar sesión, cuando cambian los datos y cada 30 segundos con la app abierta. Llegan como notificación del sistema (canal `alertas`; tocar la de un pedido abre Repartidores) y como tarjeta en la pantalla de inicio. La app pide el permiso de notificaciones al iniciar sesión (Android 13+).
+
+## Consultar mis datos
+
+Botón en la pantalla de inicio. El cliente ingresa el correo y el teléfono con los que pidió; si coinciden con un cliente registrado ve sus datos y el estado de sus pedidos del día. Si no coinciden, el mensaje es genérico (no revela quién está registrado). Es una vista dentro de la sesión del personal, no un acceso separado para clientes, y no limita los intentos.
 
 ## Conceptos de Android implementados
 
@@ -65,15 +115,16 @@ Una app externa debe declarar `<uses-permission android:name="com.example.pizzer
 
 ## Resultado esperado
 
-1. Al abrir la app aparece un indicador de carga y luego la pantalla de bienvenida.
+1. Al abrir la app por primera vez se crea la cuenta de acceso; después se inicia sesión. Tras entrar aparece un indicador de carga y luego la pantalla de bienvenida.
 2. Con **Ver menú** se completa el pedido y se confirma.
 3. En **Pedidos** (menú ▸ Pedidos) se avanza el estado. Al llegar a *En camino* aparece la notificación; al tocarla se abre **Repartidores** con ese pedido destacado.
 4. **Llamar** abre el marcador con el número, **Ver en mapa** abre la app de mapas y **Exportar** abre el selector de apps para compartir.
 5. Al conectarse a una red Wi-Fi llega el aviso de sincronización.
+6. Si baja el stock o un pedido se atrasa, aparece una alerta (tarjeta y notificación).
 
 ## Evidencias
 
-Capturas del recorrido real de la app en un emulador (las genera `CapturasTest#recorridoCompleto`, carpeta [`docs/capturas`](docs/capturas)).
+Capturas del recorrido real de la app en un emulador (las genera `CapturasTest#recorridoCompleto`, carpeta [`docs/capturas`](docs/capturas)). Se tomaron antes de agregar el acceso con cuenta y la gestión de entidades, así que no incluyen esas pantallas y la barra de filtros de algunas listas todavía no aparece.
 
 **Flujo del pedido (UI Material 3)**
 
@@ -115,7 +166,8 @@ Registro del receiver: [`13_receiver_logcat.txt`](docs/capturas/13_receiver_logc
    ./gradlew installDebug          # Windows: gradlew.bat installDebug
    adb shell am start -n com.example.pizzeriailnono/.MainActivity
    ```
-3. En Android 13+ acepta el permiso de notificaciones cuando se pida (aparece al avanzar un pedido por primera vez).
+3. La primera vez la app muestra **Crear cuenta de acceso**: elige tu usuario y contraseña y **anota el código de recuperación**. No hay usuario ni contraseña predefinidos. Si la instalación ya tenía una cuenta y no la recuerdas, desinstala la app o borra sus datos.
+4. En Android 13+ acepta el permiso de notificaciones cuando se pida (aparece al iniciar sesión).
 
 ### Probar cada componente a mano
 
@@ -141,14 +193,19 @@ adb shell dumpsys package providers | grep -A3 pizzeriailnono
 | Archivo | Qué verifica |
 |---|---|
 | `PedidoTest`, `ResumenesTest`, `GestorCargaTest` | Reglas de negocio: descuentos, IVA, estados, totales, progreso |
+| `ServicioAuthTest` | Crear cuenta, iniciar sesión, claves débiles, restablecer con código (que rota), hash sin texto plano y bloqueo por intentos |
+| `GestionTest` | Filtros y orden de clientes, productos, pedidos y actividad; parseo de recetas; eliminar del registro; alertas (una vez por condición, pedido atrasado); límite de la bitácora |
 | `ContrasteTest` | Contraste de colores (accesibilidad) |
 | `IntentsExternosTest` | Número a marcar, consulta de mapa, texto exportado y detector de Wi-Fi |
 | `ComponentesTest` | Provider (consulta, filtro, proyección, solo lectura, permiso), Service (notificación y cierre) y Receiver (solo al conectarse a Wi-Fi) |
 | `IntentsYActividadesTest` | Intent explícito y su extra, Intents implícitos (llamar, mapa, exportar), avanzar pedidos desde la segunda actividad y la grilla en horizontal |
+| `AutenticacionTest` | Pantalla de acceso, credenciales incorrectas, entrar, cerrar sesión y restablecer contraseña |
 | `FlujoPedidoTest`, `ProgresoInicialTest` | Flujo completo del pedido, navegación, rotación y stock |
 | `CapturasTest` | Genera las capturas de `docs/capturas` (`-Pandroid.testInstrumentationRunnerArguments.class=com.example.pizzeriailnono.CapturasTest#recorridoCompleto`) |
 
 Las pruebas con Intents interceptan los Intents hacia otras apps (no abren el marcador ni los mapas de verdad).
+
+Las pruebas que abren `MainActivity` crean antes una cuenta de prueba (`CuentaDePruebaRule`, en `SesionDePrueba.kt`) e inician sesión por la pantalla de acceso con `iniciarSesion()`. No hay ninguna puerta trasera en el código de producción.
 
 ## Estructura
 
@@ -160,13 +217,19 @@ app/src/main/java/com/example/pizzeriailnono/
 ├── ConexionWifiReceiver.kt                        Broadcast Receiver y detector de Wi-Fi
 ├── IntentsExternos.kt, AccionesPedido.kt          Intents implícitos (llamar, mapa, exportar)
 ├── AlmacenPedidos.kt                              Pedidos compartidos entre componentes
+├── ServicioAuth.kt, AuthViewModel.kt, PantallasAuth.kt   Autenticación (hash, bloqueo, recuperación) y su UI
+├── Actividad.kt, Alertas.kt, Consultas.kt         Bitácora, alertas automáticas, filtros y ordenamiento
 ├── PizzeriaViewModel.kt, Pantallas*.kt, BarraSuperior.kt, ui/theme/   UI con Compose
 └── Pedido.kt, Producto.kt, Inventario.tk.kt, …    Dominio (sin dependencias de Android)
 ```
 
 ## Limitaciones
 
-- Los datos no se guardan en disco: se pierden al cerrarse el proceso.
+- Solo la cuenta de acceso se guarda en disco. Clientes, productos, pedidos, stock, bitácora y sesión viven en memoria y se pierden al cerrarse el proceso.
+- Una sola cuenta por dispositivo; no hay pantalla para agregar más usuarios ni roles.
+- Las alertas se evalúan con la app abierta; con el proceso cerrado no llegan (haría falta WorkManager).
+- Los pedidos confirmados no se pueden editar ni cancelar (habría que devolver los ingredientes al inventario).
+- Los avisos "por correo" son simulados: se muestran en pantalla, no se envía ningún correo.
 - El estado *En camino* es el último; no hay "Entregado".
 - La sincronización con Wi-Fi es simulada (muestra una notificación).
 - El evento de Wi-Fi solo se recibe mientras la app está en memoria: Android no entrega ese evento a receptores declarados en el manifiesto.

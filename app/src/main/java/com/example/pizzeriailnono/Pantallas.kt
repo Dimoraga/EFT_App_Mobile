@@ -1,7 +1,11 @@
 package com.example.pizzeriailnono
 
 import androidx.activity.compose.BackHandler
+import android.Manifest
+import android.os.Build
 import androidx.activity.compose.LocalActivity
+import androidx.activity.compose.rememberLauncherForActivityResult
+import androidx.activity.result.contract.ActivityResultContracts
 import androidx.compose.animation.AnimatedVisibility
 import androidx.compose.animation.EnterTransition
 import androidx.compose.animation.core.MutableTransitionState
@@ -38,6 +42,7 @@ import androidx.compose.runtime.LaunchedEffect
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.remember
+import androidx.compose.runtime.saveable.rememberSaveable
 import androidx.compose.runtime.setValue
 import androidx.compose.runtime.snapshotFlow
 import androidx.compose.ui.Alignment
@@ -53,11 +58,12 @@ import androidx.compose.ui.unit.dp
 import androidx.lifecycle.Lifecycle
 import androidx.lifecycle.compose.LifecycleEventEffect
 import com.example.pizzeriailnono.ui.theme.PizzeriaIlNonoTheme
+import kotlinx.coroutines.delay
 import kotlinx.coroutines.flow.first
 import java.time.LocalDate
 
 @Composable
-fun PizzeriaApp(vm: PizzeriaViewModel) {
+fun PizzeriaApp(vm: PizzeriaViewModel, auth: AuthViewModel) {
     val actividad = LocalActivity.current
     var cerrando by remember { mutableStateOf(false) }
 
@@ -76,6 +82,22 @@ fun PizzeriaApp(vm: PizzeriaViewModel) {
             if (actividad?.moveTaskToBack(true) != true) cerrando = false
         }
     }
+    // Alertas automáticas (stock bajo, pedidos atrasados): se revisan al iniciar sesión, al cambiar los datos
+    // y cada cierto tiempo mientras la app esté abierta
+    val contexto = LocalContext.current
+    val pedirPermisoAvisos = rememberLauncherForActivityResult(ActivityResultContracts.RequestPermission()) {}
+    LaunchedEffect(auth.sesionIniciada) {
+        if (auth.sesionIniciada && !Notificaciones.permisoConcedido(contexto) && Build.VERSION.SDK_INT >= Build.VERSION_CODES.TIRAMISU) {
+            pedirPermisoAvisos.launch(Manifest.permission.POST_NOTIFICATIONS)
+        }
+    }
+    LaunchedEffect(auth.sesionIniciada, vm.cambios) {
+        if (!auth.sesionIniciada) return@LaunchedEffect
+        while (true) {
+            vm.revisarAlertas(contexto)
+            delay(INTERVALO_ALERTAS_MS)
+        }
+    }
     LifecycleEventEffect(Lifecycle.Event.ON_STOP) { cerrando = false }   // al volver, reaparece con Fade In
 
     Box(Modifier.fillMaxSize().background(MaterialTheme.colorScheme.background)) {
@@ -84,21 +106,31 @@ fun PizzeriaApp(vm: PizzeriaViewModel) {
                 modifier = Modifier.fillMaxSize(),
                 topBar = {
                     BarraSuperior(
+                        sesionIniciada = auth.sesionIniciada,
                         enInicio = vm.pantalla == Pantalla.BIENVENIDA,
                         menuHabilitado = vm.carga == null,
                         onVolver = vm::volver,
                         onElegir = vm::irA,
-                        onRepartidores = { actividad?.startActivity(RepartidoresActivity.intent(actividad)) }
+                        onRepartidores = { actividad?.startActivity(RepartidoresActivity.intent(actividad)) },
+                        onCerrarSesion = {
+                            vm.cancelarPedido()   // no deja datos de un cliente a medio pedido a la vista
+                            auth.cerrarSesion()
+                        }
                     )
                 }
             ) { innerPadding ->
-                ContenidoPantallas(vm, Modifier.padding(innerPadding))
+                if (auth.sesionIniciada) {
+                    ContenidoPantallas(vm, Modifier.padding(innerPadding))
+                } else {
+                    AuthScreen(auth, Modifier.padding(innerPadding))
+                }
             }
         }
     }
 }
 
 private val ANCHO_MAXIMO_CONTENIDO = 600.dp
+private const val INTERVALO_ALERTAS_MS = 30_000L
 
 // Cada pantalla tiene su AnimatedVisibility: al cambiar, una hace Fade Out y la otra Fade In.
 // Mientras hay una carga en curso se oculta el contenido y se muestra el indicador de progreso.
@@ -123,6 +155,8 @@ private fun ContenidoPantallas(vm: PizzeriaViewModel, modifier: Modifier) {
                                 pedidosHoy = vm.pedidosDelDia.size,
                                 onHacerPedido = vm::iniciarPedido,
                                 onVerPedidos = { vm.irA(Pantalla.PEDIDOS) },
+                                alertas = vm.alertas,
+                                onConsultar = { vm.irA(Pantalla.CONSULTA) },
                                 presentar = !vm.inicioPresentado,
                                 onPresentado = vm::marcarInicioPresentado
                             )
@@ -133,6 +167,8 @@ private fun ContenidoPantallas(vm: PizzeriaViewModel, modifier: Modifier) {
                             Pantalla.PEDIDOS -> PedidosScreen(vm, Modifier)
                             Pantalla.CLIENTES -> ClientesScreen(vm)
                             Pantalla.PRODUCTOS -> ProductosScreen(vm)
+                            Pantalla.ACTIVIDAD -> ActividadScreen(vm)
+                            Pantalla.CONSULTA -> ConsultaScreen(vm)
                         }
                     }
                 }
@@ -169,6 +205,8 @@ fun BienvenidaScreen(
     pedidosHoy: Int = 0,
     onHacerPedido: () -> Unit = {},
     onVerPedidos: () -> Unit = {},
+    alertas: List<Alerta> = emptyList(),
+    onConsultar: () -> Unit = {},
     presentar: Boolean = false,
     onPresentado: () -> Unit = {}
 ) {
@@ -214,6 +252,30 @@ fun BienvenidaScreen(
         Spacer(Modifier.height(12.dp))
         AparicionGradual(orden = 3, animar) {
             OutlinedButton(onClick = onVerPedidos) { Text("Pedidos del día ($pedidosHoy)") }
+        }
+        Spacer(Modifier.height(8.dp))
+        AparicionGradual(orden = 4, animar) {
+            OutlinedButton(onClick = onConsultar) { Text("Consultar mis datos") }
+        }
+        if (alertas.isNotEmpty()) {
+            Spacer(Modifier.height(16.dp))
+            TarjetaAlertas(alertas)
+        }
+    }
+}
+
+@Composable
+private fun TarjetaAlertas(alertas: List<Alerta>) {
+    Card(Modifier.fillMaxWidth()) {
+        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(6.dp)) {
+            Text("Alertas (${alertas.size})", style = MaterialTheme.typography.titleMedium)
+            alertas.forEach { alerta ->
+                Text(
+                    alerta.titulo, fontWeight = FontWeight.Bold,
+                    color = if (alerta.severidad == Severidad.CRITICA) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.tertiary
+                )
+                Text(alerta.texto, style = MaterialTheme.typography.bodySmall)
+            }
         }
     }
 }
@@ -425,7 +487,13 @@ private fun ConfirmadoScreen(vm: PizzeriaViewModel, modifier: Modifier) {
 // ---------------------------------------------------------------- Pedidos del día + reporte
 @Composable
 private fun PedidosScreen(vm: PizzeriaViewModel, modifier: Modifier) {
+    var busqueda by rememberSaveable { mutableStateOf("") }
+    var filtro by rememberSaveable { mutableStateOf(0) }   // 0 = todos los estados
+    var orden by rememberSaveable { mutableStateOf(0) }
+    val estados = EstadoPedido.entries
+    vm.cambios   // vuelve a filtrar cuando un pedido cambia de estado
     val pedidos = vm.pedidosDelDia
+    val visibles = consultarPedidos(pedidos.toList(), busqueda, estados.getOrNull(filtro - 1), OrdenPedidos.entries[orden])
     val avanzar = rememberAvanzador { pedido, contexto -> vm.avanzarEstado(pedido, contexto) }
 
     LazyColumn(
@@ -434,12 +502,21 @@ private fun PedidosScreen(vm: PizzeriaViewModel, modifier: Modifier) {
         verticalArrangement = Arrangement.spacedBy(12.dp)
     ) {
         item { Titulo("Pedidos del día") }
+        item {
+            BarraConsulta(
+                busqueda, { busqueda = it },
+                listOf("Todos") + estados.map { it.texto }, filtro, { filtro = it },
+                OrdenPedidos.entries.map { it.texto }, orden, { orden = it }
+            )
+        }
         vm.mensajeNotificacion?.let { mensaje -> item { Text(mensaje, color = MaterialTheme.colorScheme.primary) } }
 
         if (pedidos.isEmpty()) {
             item { Text("No se registraron pedidos hoy.") }
+        } else {
+            item { Text("Mostrando ${visibles.size} de ${pedidos.size} pedidos", style = MaterialTheme.typography.labelLarge) }
         }
-        items(pedidos, key = { it.numero }) { pedido ->
+        items(visibles, key = { it.numero }) { pedido ->
             Card(Modifier.fillMaxWidth()) {
                 Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(4.dp)) {
                     Text(pedido.cliente.nombre, style = MaterialTheme.typography.titleMedium)
@@ -486,22 +563,6 @@ private fun PedidosScreen(vm: PizzeriaViewModel, modifier: Modifier) {
             ) { Text(stringResource(R.string.accion_exportar_pedidos)) }
         }
         item { OutlinedButton(onClick = vm::volver) { Text("Inicio") } }
-    }
-}
-
-@Composable
-fun TarjetaStock(vm: PizzeriaViewModel) {
-    Card(Modifier.fillMaxWidth()) {
-        Column(Modifier.padding(16.dp), verticalArrangement = Arrangement.spacedBy(2.dp)) {
-            Text("Stock restante", style = MaterialTheme.typography.titleMedium)
-            for (s in vm.inventario.estadoStock()) {
-                val unidad = vm.inventario.unidadDe(s.ingrediente)
-                Text(
-                    "${s.ingrediente}: ${s.disponible} de ${s.inicial} $unidad" + if (s.bajo) "  ¡STOCK BAJO!" else "",
-                    color = if (s.bajo) MaterialTheme.colorScheme.error else MaterialTheme.colorScheme.onSurface
-                )
-            }
-        }
     }
 }
 

@@ -16,6 +16,8 @@ class MainActivity : ComponentActivity() {
     // El ViewModel conserva el pedido, el inventario y los pedidos del día al rotar la pantalla
     private val viewModel: PizzeriaViewModel by viewModels()
 
+    private val authViewModel: AuthViewModel by viewModels()
+
     private var receptorWifi: BroadcastReceiver? = null
 
     override fun onCreate(savedInstanceState: Bundle?) {
@@ -35,7 +37,7 @@ class MainActivity : ComponentActivity() {
         receptorWifi = ConexionWifiReceiver.registrar(this)
         setContent {
             PizzeriaIlNonoTheme {
-                PizzeriaApp(viewModel)
+                PizzeriaApp(viewModel, authViewModel)
             }
         }
     }

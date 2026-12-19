@@ -11,6 +11,8 @@
     <string name="menu_productos">Productos</string>
     <string name="menu_pedidos">Pedidos</string>
     <string name="menu_repartidores">Repartidores</string>
+    <string name="menu_actividad">Actividad</string>
+    <string name="menu_cerrar_sesion">Cerrar sesión</string>
 
     <!-- Seguimiento de repartidores (segunda actividad) -->
     <string name="repartidores_titulo">Repartidores</string>

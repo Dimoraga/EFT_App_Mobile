@@ -4,6 +4,7 @@ import androidx.annotation.VisibleForTesting
 import androidx.compose.runtime.derivedStateOf
 import androidx.compose.runtime.getValue
 import androidx.compose.runtime.mutableIntStateOf
+import androidx.compose.runtime.mutableStateListOf
 import androidx.compose.runtime.mutableStateMapOf
 import androidx.compose.runtime.mutableStateOf
 import androidx.compose.runtime.setValue
@@ -12,7 +13,7 @@ import androidx.lifecycle.viewModelScope
 import android.content.Context
 import kotlinx.coroutines.delay
 
-enum class Pantalla { BIENVENIDA, DATOS, MENU, RESUMEN, CONFIRMADO, PEDIDOS, CLIENTES, PRODUCTOS }
+enum class Pantalla { BIENVENIDA, DATOS, MENU, RESUMEN, CONFIRMADO, PEDIDOS, CLIENTES, PRODUCTOS, ACTIVIDAD, CONSULTA }
 
 // Los datos están en memoria y cargan al instante: esta espera simulada permite ver el indicador.
 // Dura lo justo para que se vea el indicador sin hacer esperar al usuario.
@@ -23,13 +24,18 @@ const val DURACION_CARGA_MS = 1000L
 class PizzeriaViewModel : ViewModel() {
 
     companion object {
+        private const val MAX_PRECIO = 1_000_000
+        private const val MAX_REABASTECER = 100_000
+        private const val ID_BASE_ALERTA = 5000   // id de la notificación de una alerta = esta base + un número derivado de su clave
+
         // Las pruebas la alargan para alcanzar a ver el indicador en emuladores lentos
         @VisibleForTesting
         var duracionCargaMs = DURACION_CARGA_MS
     }
 
     private val productos = DatosPizzeria.crearProductos()
-    val menu: List<Pizza> = productos.todos.filterIsInstance<Pizza>()
+    // El menú se puede modificar desde la pantalla de productos (crear, editar, eliminar)
+    val menu: MutableList<Pizza> = mutableStateListOf<Pizza>().apply { addAll(productos.todos.filterIsInstance<Pizza>()) }
     private val repartidores = DatosPizzeria.crearRepartidores()
     val inventario = DatosPizzeria.crearInventario()
     private val clientes = Registro<Cliente>(actualizarDuplicados = true)
@@ -97,6 +103,7 @@ class PizzeriaViewModel : ViewModel() {
             Pantalla.PEDIDOS -> progreso.iniciar(Carga.RESUMEN_PEDIDOS)
             else -> progreso.cancelar()
         }
+        if (destino != Pantalla.CONSULTA) salirDeConsulta()
     }
 
     fun iniciarPedido() {
@@ -208,8 +215,14 @@ class PizzeriaViewModel : ViewModel() {
             irA(Pantalla.MENU)
             return
         }
-        clientes.registrar(pedido.cliente)
+        if (clientes.registrar(pedido.cliente)) {
+            RegistroActividad.registrar(TipoActividad.CLIENTE, "Cliente '${pedido.cliente.nombre}' registrado al confirmar su pedido.")
+        }
         pedidosDelDia.add(pedido)
+        RegistroActividad.registrar(
+            TipoActividad.PEDIDO,
+            "Pedido #${pedido.numero} confirmado para '${pedido.cliente.nombre}': ${pedido.detallePizzas}. Total ${pedido.total.comoMonto()}."
+        )
         ultimoPedido = pedido
         mensajeNotificacion = pedido.correoNotificaciones?.let {
             "[Notificación enviada a $it] Recibimos tu pedido de ${pedido.detallePizzas}. Total: ${pedido.total.comoMonto()}."
@@ -243,6 +256,152 @@ class PizzeriaViewModel : ViewModel() {
 
     // Unidades que permite el stock actual, sin contar un pedido aún no confirmado
     fun unidadesEnStock(pizza: Pizza): Int = cambios.let { inventario.unidadesPosibles(pizza) }
+
+    // ---------- Gestión de clientes (crear, modificar, eliminar) ----------
+    // Cada operación devuelve null si se realizó, o el mensaje de error para mostrar al usuario.
+    fun guardarCliente(original: Cliente?, nombre: String, direccion: String, telefono: String, correo: String): String? {
+        val telefonoValido = Cliente.validarTelefono(telefono)
+        val correoValido = Cliente.validarCorreo(correo)
+        when {
+            nombre.isBlank() -> return "Ingresa el nombre."
+            direccion.isBlank() -> return "Ingresa la dirección."
+            telefonoValido == null -> return "Teléfono inválido. Debe tener 9 dígitos, por ejemplo: 912345678."
+            correoValido == null -> return "Correo inválido. Ejemplo: nombre@dominio.com."
+        }
+        val nuevo = Cliente(nombre.trim(), direccion.trim(), telefonoValido!!, correoValido!!)
+        if (original == null) {
+            if (nuevo in clientes) return "Ya existe un cliente con ese nombre y correo."
+            clientes.registrar(nuevo)
+            RegistroActividad.registrar(TipoActividad.CLIENTE, "Cliente '${nuevo.nombre}' creado.")
+        } else {
+            if (nuevo != original) {   // cambió el nombre o el correo: es su identidad
+                if (tienePedidos(original)) return "No se puede cambiar el nombre ni el correo de un cliente con pedidos."
+                if (nuevo in clientes) return "Ya existe un cliente con ese nombre y correo."
+                clientes.eliminar(original)
+            }
+            clientes.registrar(nuevo)   // este registro reemplaza los datos
+            RegistroActividad.registrar(TipoActividad.CLIENTE, "Cliente '${nuevo.nombre}' modificado.")
+        }
+        cambiosLocales++
+        return null
+    }
+
+    fun eliminarCliente(cliente: Cliente): String? {
+        if (tienePedidos(cliente)) return "No se puede eliminar a '${cliente.nombre}': tiene pedidos registrados."
+        clientes.eliminar(cliente)
+        RegistroActividad.registrar(TipoActividad.CLIENTE, "Cliente '${cliente.nombre}' eliminado.")
+        cambiosLocales++
+        return null
+    }
+
+    private fun tienePedidos(cliente: Cliente) = pedidosDelDia.any { it.cliente == cliente }
+
+    // ---------- Gestión de productos (crear, modificar, eliminar) y stock ----------
+    val ingredientes: List<String> get() = inventario.estadoStock().map { it.ingrediente }
+
+    fun guardarPizza(original: Pizza?, nombre: String, precioTexto: String, recetaTexto: String): String? {
+        val precio = precioTexto.trim().toIntOrNull()
+        if (nombre.isBlank()) return "Ingresa el nombre."
+        if (precio == null || precio !in 1..MAX_PRECIO) return "El precio debe ser un entero entre 1 y $MAX_PRECIO."
+        val receta = parsearReceta(recetaTexto, ingredientes).getOrElse { return it.message }
+        val nombreLimpio = nombre.trim()
+        val nueva = when (original) {   // conserva el tipo: las especiales y combos mantienen su promoción
+            is PizzaEspecial -> PizzaEspecial(nombreLimpio, precio, receta)
+            is Combo -> Combo(nombreLimpio, precio, receta)
+            else -> Pizza(nombreLimpio, precio, receta)
+        }
+        if (nueva != original && nueva in productos) return "Ya existe un producto con ese nombre."
+
+        if (original == null) {
+            productos.registrar(nueva)
+            menu.add(nueva)
+            RegistroActividad.registrar(TipoActividad.PRODUCTO, "Producto '${nueva.nombre}' creado (${nueva.precio.comoMonto()}).")
+        } else {
+            productos.eliminar(original)
+            productos.registrar(nueva)
+            menu[menu.indexOf(original)] = nueva
+            cantidades.remove(original)   // un borrador a medias no debe conservar la versión anterior
+            RegistroActividad.registrar(TipoActividad.PRODUCTO, "Producto '${nueva.nombre}' modificado (${nueva.precio.comoMonto()}).")
+        }
+        cambiosLocales++
+        return null
+    }
+
+    fun eliminarPizza(pizza: Pizza) {
+        productos.eliminar(pizza)
+        menu.remove(pizza)
+        cantidades.remove(pizza)
+        RegistroActividad.registrar(TipoActividad.PRODUCTO, "Producto '${pizza.nombre}' eliminado.")
+        cambiosLocales++
+    }
+
+    fun estadoStockActual(): List<StockIngrediente> = cambios.let { inventario.estadoStock() }
+
+    fun reabastecer(ingrediente: String, cantidadTexto: String): String? {
+        val cantidad = cantidadTexto.trim().toIntOrNull()
+        if (cantidad == null || cantidad !in 1..MAX_REABASTECER) return "La cantidad debe ser un entero entre 1 y $MAX_REABASTECER."
+        inventario.reabastecer(ingrediente, cantidad)
+        RegistroActividad.registrar(TipoActividad.STOCK, "Reabastecido $ingrediente: +$cantidad ${inventario.unidadDe(ingrediente)}.")
+        cambiosLocales++
+        return null
+    }
+
+    // ---------- Alertas automáticas ----------
+    private val motorAlertas = MotorAlertas()
+    var alertas by mutableStateOf<List<Alerta>>(emptyList())
+        private set
+
+    // Evalúa las condiciones (stock bajo o agotado, pedidos atrasados). Muestra una notificación por cada
+    // alerta nueva y deja todas las vigentes en 'alertas' para la pantalla de inicio.
+    fun revisarAlertas(contexto: Context, ahora: Long = System.currentTimeMillis()) {
+        val candidatas = ReglasAlertas.stock(inventario.estadoStock(), inventario::unidadDe) +
+            ReglasAlertas.pedidosAtrasados(pedidosDelDia.toList(), ahora)
+        val nuevas = motorAlertas.evaluar(candidatas)
+        alertas = motorAlertas.activas
+        for (alerta in nuevas) {
+            RegistroActividad.registrar(TipoActividad.ALERTA, "${alerta.titulo}. ${alerta.texto}")
+            Notificaciones.mostrar(
+                contexto.applicationContext, ID_BASE_ALERTA + (alerta.clave.hashCode() and 0xFFFF),
+                Notificaciones.CANAL_ALERTAS, alerta.titulo, alerta.texto, alerta.numeroPedido
+            )
+        }
+    }
+
+    // ---------- Consulta de datos por el cliente ----------
+    // El cliente ve solo lo suyo y debe indicar su correo y teléfono registrados
+    var consultaCorreo by mutableStateOf("")
+    var consultaTelefono by mutableStateOf("")
+    var clienteConsultado by mutableStateOf<Cliente?>(null)
+        private set
+    var errorConsulta by mutableStateOf<String?>(null)
+        private set
+
+    fun consultarDatos() {
+        val correo = Cliente.validarCorreo(consultaCorreo)
+        val telefono = Cliente.validarTelefono(consultaTelefono)
+        val encontrado = if (correo == null || telefono == null) null else
+            clientes.todos.firstOrNull { it.correo.equals(correo, ignoreCase = true) && it.telefono == telefono }
+        if (encontrado == null) {
+            // Mismo mensaje si no existe o no coincide: no revela quién está registrado
+            errorConsulta = "No encontramos datos con ese correo y teléfono."
+            clienteConsultado = null
+            return
+        }
+        errorConsulta = null
+        clienteConsultado = encontrado
+        RegistroActividad.registrar(TipoActividad.CONSULTA, "Consulta de datos del cliente '${encontrado.nombre}'.")
+    }
+
+    fun pedidosDeConsulta(): List<Pedido> {
+        val cliente = clienteConsultado ?: return emptyList()
+        return cambios.let { pedidosDelDia.filter { it.cliente == cliente }.sortedByDescending { it.numero } }
+    }
+
+    private fun salirDeConsulta() {
+        consultaCorreo = ""; consultaTelefono = ""
+        clienteConsultado = null
+        errorConsulta = null
+    }
 
     // ---------- Pedidos del día ----------
     val totalesDelDia: TotalesDelDia by derivedStateOf { cambios.let { calcularTotales(pedidosDelDia) } }

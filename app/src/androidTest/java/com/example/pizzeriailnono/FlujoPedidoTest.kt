@@ -22,14 +22,18 @@ import org.junit.After
 import org.junit.Assert.assertFalse
 import org.junit.Before
 import org.junit.Rule
+import org.junit.rules.RuleChain
 import org.junit.Test
 import org.junit.runner.RunWith
 
 @RunWith(AndroidJUnit4::class)
 class FlujoPedidoTest {
 
+    private val rule = createAndroidComposeRule<MainActivity>()
+
+    // La cuenta debe existir antes de abrir la actividad: por eso va como regla exterior
     @get:Rule
-    val rule = createAndroidComposeRule<MainActivity>()
+    val reglas: RuleChain = RuleChain.outerRule(CuentaDePruebaRule()).around(rule)
 
     // La carga corre en una corrutina del ViewModel, así que la prueba espera a que aparezca el contenido
     private fun esperarTexto(texto: String) {
@@ -57,6 +61,7 @@ class FlujoPedidoTest {
     @Before
     fun esperarCargaInicial() {
         AlmacenPedidos.reiniciar()   // los pedidos son globales: cada prueba parte de un día vacío
+        rule.iniciarSesion()
         esperarTexto("Ver menú")
     }
 

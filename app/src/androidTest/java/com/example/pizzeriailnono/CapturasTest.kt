@@ -19,6 +19,9 @@ import java.io.File
 
 class CapturasTest {
     @get:Rule
+    val cuenta = CuentaDePruebaRule()
+
+    @get:Rule
     val rule = createEmptyComposeRule()
 
     private fun foto(nombre: String, texto: String) {
@@ -41,6 +44,8 @@ class CapturasTest {
         PizzeriaViewModel.duracionCargaMs = 8_000
         try {
             ActivityScenario.launch(MainActivity::class.java).use {
+                rule.iniciarSesion()
+                esperar("Cargando datos…")
                 foto("1_inicio", "Cargando datos…")
                 esperar("Ver menú")
                 val casos = listOf(
@@ -82,6 +87,7 @@ class CapturasTest {
         luis.avanzarEstado()
 
         ActivityScenario.launch(MainActivity::class.java).use {
+            rule.iniciarSesion()
             esperar("Ver menú")
             pantallaCompleta("01_inicio")
             rule.onNodeWithContentDescription("Abrir menú").performClick()
@@ -156,6 +162,7 @@ class CapturasTest {
         gestor.cancelAll()
 
         ActivityScenario.launch(MainActivity::class.java).use {
+            rule.iniciarSesion()
             esperar("Ver menú")
             pantallaCompleta("01_bienvenida")
 

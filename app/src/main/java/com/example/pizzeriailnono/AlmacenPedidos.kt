@@ -32,6 +32,7 @@ object AlmacenPedidos {
         if (pedido.estado.siguiente() == null) return
         pedido.avanzarEstado()
         version++
+        RegistroActividad.registrar(TipoActividad.PEDIDO, "Pedido #${pedido.numero} (${pedido.cliente.nombre}) pasó a '${pedido.estado.texto}'.")
         if (pedido.estado == EstadoPedido.EN_CAMINO) NotificacionPedidoService.avisar(
             contexto,
             pedido.numero,

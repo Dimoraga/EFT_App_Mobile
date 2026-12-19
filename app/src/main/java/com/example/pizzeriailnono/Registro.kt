@@ -13,4 +13,9 @@ class Registro<T : Any>(private val actualizarDuplicados: Boolean = false) {
         if (!existe || actualizarDuplicados) elementos[elemento] = elemento
         return !existe
     }
+
+    operator fun contains(elemento: T): Boolean = elemento in elementos
+
+    // Devuelve true si el elemento existía y se quitó
+    fun eliminar(elemento: T): Boolean = elementos.remove(elemento) != null
 }

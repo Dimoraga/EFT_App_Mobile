@@ -16,6 +16,7 @@ object Notificaciones {
     const val CANAL_PEDIDOS = "pedidos"
     const val CANAL_SERVICIO = "servicio"
     const val CANAL_SISTEMA = "sistema"
+    const val CANAL_ALERTAS = "alertas"
 
     fun crearCanales(contexto: Context) {
         if (Build.VERSION.SDK_INT < Build.VERSION_CODES.O) return
@@ -25,6 +26,9 @@ object Notificaciones {
         )
         gestor.createNotificationChannel(
             NotificationChannel(CANAL_SERVICIO, "Envío de avisos", NotificationManager.IMPORTANCE_MIN)
+        )
+        gestor.createNotificationChannel(
+            NotificationChannel(CANAL_ALERTAS, "Alertas de la pizzería", NotificationManager.IMPORTANCE_HIGH)
         )
         gestor.createNotificationChannel(
             NotificationChannel(CANAL_SISTEMA, "Sincronización", NotificationManager.IMPORTANCE_DEFAULT)

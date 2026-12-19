@@ -39,6 +39,9 @@ import org.junit.runner.RunWith
 @RunWith(AndroidJUnit4::class)
 class IntentsYActividadesTest {
     @get:Rule
+    val cuenta = CuentaDePruebaRule()
+
+    @get:Rule
     val rule = createEmptyComposeRule()
 
     private val contexto: Context = InstrumentationRegistry.getInstrumentation().targetContext
@@ -77,6 +80,7 @@ class IntentsYActividadesTest {
     @Test
     fun elMenuAbreRepartidoresConUnIntentExplicito() {
         ActivityScenario.launch(MainActivity::class.java).use {
+            rule.iniciarSesion()
             esperarTexto("Ver menú")
             rule.onNodeWithContentDescription("Abrir menú").performClick()
             rule.onNodeWithText("Repartidores").performClick()

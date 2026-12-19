@@ -36,3 +36,8 @@ fun distanciaEdicion(a: String, b: String): Int {
     }
     return anterior[b.length]
 }
+
+// Instante en milisegundos -> "19/12 14:35:07" en la hora del teléfono
+fun Long.comoFechaHora(): String =
+    java.time.format.DateTimeFormatter.ofPattern("dd/MM HH:mm:ss")
+        .format(java.time.Instant.ofEpochMilli(this).atZone(java.time.ZoneId.systemDefault()))

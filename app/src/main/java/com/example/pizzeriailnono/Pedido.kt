@@ -20,7 +20,8 @@ class Pedido(
     val repartidor: Repartidor,
     val notas: String? = null,
     val correoNotificaciones: String? = null,
-    val fecha: LocalDate = LocalDate.now()
+    val fecha: LocalDate = LocalDate.now(),
+    val creadoEn: Long = System.currentTimeMillis()   // instante de creación: sirve para detectar pedidos atrasados
 ) {
     init {
         require(items.isNotEmpty()) { "Un pedido necesita al menos una pizza." }

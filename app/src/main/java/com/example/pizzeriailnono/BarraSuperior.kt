@@ -27,7 +27,8 @@ private class OpcionMenu(@StringRes val texto: Int, @DrawableRes val icono: Int,
 private val opcionesMenu = listOf(
     OpcionMenu(R.string.menu_clientes, R.drawable.ic_clientes, Pantalla.CLIENTES),
     OpcionMenu(R.string.menu_productos, R.drawable.ic_productos, Pantalla.PRODUCTOS),
-    OpcionMenu(R.string.menu_pedidos, R.drawable.ic_pedidos, Pantalla.PEDIDOS)
+    OpcionMenu(R.string.menu_pedidos, R.drawable.ic_pedidos, Pantalla.PEDIDOS),
+    OpcionMenu(R.string.menu_actividad, R.drawable.ic_pedidos, Pantalla.ACTIVIDAD)
 )
 
 // Cada sección tiene su color para reconocerla de un vistazo (en el menú y en el progreso)
@@ -42,11 +43,13 @@ fun colorDe(destino: Pantalla) = when (destino) {
 @OptIn(ExperimentalMaterial3Api::class)
 @Composable
 fun BarraSuperior(
+    sesionIniciada: Boolean,
     enInicio: Boolean,
     menuHabilitado: Boolean,
     onVolver: () -> Unit,
     onElegir: (Pantalla) -> Unit,
-    onRepartidores: () -> Unit
+    onRepartidores: () -> Unit,
+    onCerrarSesion: () -> Unit
 ) {
     TopAppBar(
         title = { Text(stringResource(R.string.app_name), fontWeight = FontWeight.Bold) },
@@ -57,22 +60,22 @@ fun BarraSuperior(
             actionIconContentColor = MaterialTheme.colorScheme.onSecondary
         ),
         navigationIcon = {
-            AnimatedVisibility(visible = !enInicio, enter = entradaIcono, exit = salidaIcono) {
+            AnimatedVisibility(visible = sesionIniciada && !enInicio, enter = entradaIcono, exit = salidaIcono) {
                 IconButton(onClick = onVolver) {
                     Icon(painterResource(R.drawable.ic_volver), contentDescription = stringResource(R.string.volver_atras))
                 }
             }
         },
         actions = {
-            AnimatedVisibility(visible = enInicio, enter = entradaSuave, exit = salidaSuave) {
-                MenuPrincipal(menuHabilitado, onElegir, onRepartidores)
+            AnimatedVisibility(visible = sesionIniciada && enInicio, enter = entradaSuave, exit = salidaSuave) {
+                MenuPrincipal(menuHabilitado, onElegir, onRepartidores, onCerrarSesion)
             }
         }
     )
 }
 
 @Composable
-private fun MenuPrincipal(habilitado: Boolean, onElegir: (Pantalla) -> Unit, onRepartidores: () -> Unit) {
+private fun MenuPrincipal(habilitado: Boolean, onElegir: (Pantalla) -> Unit, onRepartidores: () -> Unit, onCerrarSesion: () -> Unit) {
     var abierto by remember { mutableStateOf(false) }
     Box {
         IconButton(onClick = { abierto = true }, enabled = habilitado) {
@@ -96,6 +99,10 @@ private fun MenuPrincipal(habilitado: Boolean, onElegir: (Pantalla) -> Unit, onR
                     Icon(painterResource(R.drawable.ic_clientes), contentDescription = null, tint = MaterialTheme.colorScheme.tertiary)
                 },
                 onClick = { abierto = false; onRepartidores() }
+            )
+            DropdownMenuItem(
+                text = { Text(stringResource(R.string.menu_cerrar_sesion)) },
+                onClick = { abierto = false; onCerrarSesion() }
             )
         }
     }

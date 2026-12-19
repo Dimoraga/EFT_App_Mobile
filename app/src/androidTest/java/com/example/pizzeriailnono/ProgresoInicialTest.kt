@@ -18,6 +18,9 @@ import org.junit.runner.RunWith
 class ProgresoInicialTest {
 
     @get:Rule
+    val cuenta = CuentaDePruebaRule()
+
+    @get:Rule
     val rule = createEmptyComposeRule()
 
     @After
@@ -29,6 +32,8 @@ class ProgresoInicialTest {
     fun alAbrirMuestraElProgresoYLuegoElInicio() {
         PizzeriaViewModel.duracionCargaMs = 8_000
         ActivityScenario.launch(MainActivity::class.java).use {
+            rule.iniciarSesion()   // la carga empieza al abrir la app y sigue tras entrar
+            rule.waitUntil(20_000) { rule.onAllNodesWithText("Cargando datos…").fetchSemanticsNodes().isNotEmpty() }
             rule.onNodeWithText("Cargando datos…").assertIsDisplayed()
             rule.onNodeWithText("Preparando el menú y el stock").assertIsDisplayed()
             rule.onNodeWithText("Ver menú").assertDoesNotExist()
